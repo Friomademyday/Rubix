@@ -1,6 +1,6 @@
 import { WASocket, WAMessage, isJidGroup } from '@whiskeysockets/baileys';
 import { GoogleGenAI } from '@google/genai';
-import { loadPersona } from '../utils/persona.ts';
+import { loadPersona } from '../utils/persona.js';
 
 const personaText = loadPersona();
 
