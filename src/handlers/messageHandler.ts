@@ -162,28 +162,48 @@ export async function handleGroupMessage(
   }
 
   try {
-    const imageMsg = msg.message.imageMessage;
+    // Detect image either attached directly OR quoted/replied to
+    const targetImageMsg = 
+      msg.message?.imageMessage || 
+      msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
+
+    const targetDownloadMsg: WAMessage | null = msg.message?.imageMessage
+      ? msg
+      : targetImageMsg
+      ? {
+          key: {
+            remoteJid: jid,
+            id: msg.message?.extendedTextMessage?.contextInfo?.stanzaId,
+            participant: msg.message?.extendedTextMessage?.contextInfo?.participant
+          },
+          message: { imageMessage: targetImageMsg }
+        }
+      : null;
+
     const isPfpRequest = lowerPrompt.includes('group pfp') || lowerPrompt.includes('group icon') || lowerPrompt.includes('group photo');
 
-    // Handle Group Profile Picture updates if an image is provided
-    if (isGroup && imageMsg && isPfpRequest) {
+    // Handle Group Profile Picture updates
+    if (isGroup && targetImageMsg && targetDownloadMsg && isPfpRequest) {
       const success = await updateGroupPfp(sock, jid, msg);
-      const replyText = success ? 'Group profile picture updated successfully.' : 'Failed to update group PFP. Ensure I am an admin.';
+      const replyText = success 
+        ? 'Group profile picture updated successfully.' 
+        : 'Failed to update group PFP. Make sure I am a group admin and the image is valid.';
+      
       if (placeholderMsg && placeholderMsg.key) {
         await sock.sendMessage(jid, { text: replyText, edit: placeholderMsg.key });
       }
       return;
     }
 
-    // Prepare contents array for Gemini
+    // Prepare contents array for Gemini Vision
     const contents: any[] = [];
 
-    if (imageMsg) {
+    if (targetImageMsg && targetDownloadMsg) {
       console.log('Image detected. Downloading media buffer...');
-      const imageBuffer = await downloadMediaMessage(msg, 'buffer', {});
+      const imageBuffer = await downloadMediaMessage(targetDownloadMsg, 'buffer', {});
       contents.push({
         inlineData: {
-          mimeType: imageMsg.mimetype || 'image/jpeg',
+          mimeType: targetImageMsg.mimetype || 'image/jpeg',
           data: imageBuffer.toString('base64')
         }
       });
