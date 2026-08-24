@@ -23,37 +23,14 @@ export async function updateGroupDescription(sock: WASocket, jid: string, newDes
 
 export async function updateGroupPfp(sock: WASocket, jid: string, msg: WAMessage): Promise<boolean> {
   try {
-    // Extract image message whether sent directly or as a quoted reply
-    const imageMsg = 
-      msg.message?.imageMessage || 
-      msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
-
-    if (!imageMsg) {
-      console.error('No image content found in message or quoted message.');
-      return false;
-    }
-
-    // Construct valid media object for downloadMediaMessage
-    const downloadTarget: WAMessage = msg.message?.imageMessage 
-      ? msg 
-      : {
-          key: {
-            remoteJid: jid,
-            id: msg.message?.extendedTextMessage?.contextInfo?.stanzaId,
-            participant: msg.message?.extendedTextMessage?.contextInfo?.participant
-          },
-          message: { imageMessage: imageMsg }
-        };
-
-    const buffer = await downloadMediaMessage(downloadTarget, 'buffer', {});
+    const buffer = await downloadMediaMessage(msg, 'buffer', {});
     await sock.updateProfilePicture(jid, buffer);
     return true;
   } catch (err) {
     console.error('Failed to update group PFP:', err);
     return false;
   }
-      }
-
+}
 
 
 export async function deleteMessage(sock: WASocket, jid: string, msg: WAMessage): Promise<boolean> {
