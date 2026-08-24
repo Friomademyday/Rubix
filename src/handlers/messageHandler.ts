@@ -128,7 +128,7 @@ export async function handleGroupMessage(
     }
 
     // 4. Change Group Name
-    const nameMatch = promptText.match(/(?:change|set)\s+(?:the\s+)?group\s+name\s+to\s+(.+)/i);
+    const nameMatch = promptText.match(/(?:change|set|rename)\s+(?:the\s+)?group\s+name\s+(?:to\s+)?(.+)/i);
     if (nameMatch && nameMatch[1]) {
       const newName = nameMatch[1].trim();
       const success = await updateGroupSubject(sock, jid, newName);
@@ -146,6 +146,24 @@ export async function handleGroupMessage(
       await sock.sendMessage(jid, { text: reply }, { quoted: msg });
       return;
     }
+
+    // 6. Change Group Profile Picture (Fixed & Extracted from AI block)
+    const imageMsg = msg.message.imageMessage;
+    const isPfpRequest = 
+      lowerPrompt.includes('pfp') || 
+      lowerPrompt.includes('icon') || 
+      lowerPrompt.includes('photo') || 
+      lowerPrompt.includes('picture') || 
+      lowerPrompt.includes('avatar');
+
+    if (imageMsg && isPfpRequest) {
+      const success = await updateGroupPfp(sock, jid, msg);
+      const replyText = success 
+        ? 'Group profile picture updated successfully.' 
+        : 'Failed to update profile picture. Ensure I have admin permissions and the image is valid.';
+      await sock.sendMessage(jid, { text: replyText }, { quoted: msg });
+      return; // Stop execution before running Gemini
+    }
   }
 
   // --- AI PROCESSING (TEXT + MULTIMODAL VISION) ---
@@ -161,23 +179,8 @@ export async function handleGroupMessage(
     return;
   }
 
-
-//-IMAGE BRUHHG OMO 
-   try {
+  try {
     const imageMsg = msg.message.imageMessage;
-    const isPfpRequest = lowerPrompt.includes('group pfp') || lowerPrompt.includes('group icon') || lowerPrompt.includes('group photo');
-
-    // Handle Group PFP Update
-    if (isGroup && imageMsg && isPfpRequest) {
-      const success = await updateGroupPfp(sock, jid, msg);
-      const replyText = success ? 'Group profile picture updated successfully.' : 'Failed to update profile picture. Ensure I have admin permissions.';
-      if (placeholderMsg && placeholderMsg.key) {
-        await sock.sendMessage(jid, { text: replyText, edit: placeholderMsg.key });
-      }
-      return;
-    }
-
-    // Construct Gemini Prompt Payload (Supports Text & Vision)
     const contents: any[] = [];
 
     if (imageMsg) {
