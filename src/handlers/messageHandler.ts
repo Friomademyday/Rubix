@@ -209,7 +209,8 @@ export async function handleGroupMessage(
       });
     }
 
-    const finalPrompt = promptText || (imageMsg ? 'Describe what is in this image in detail.' : 'Hello!');
+    // NEW (Fixed):
+const finalPrompt = promptText || (targetImageMsg ? 'Describe what is in this image in detail.' : 'Hello!');
     contents.push(finalPrompt);
 
     const response = await ai.models.generateContent({
