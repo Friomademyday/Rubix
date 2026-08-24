@@ -161,56 +161,36 @@ export async function handleGroupMessage(
     return;
   }
 
-  try {
-    // Detect image either attached directly OR quoted/replied to
-    const targetImageMsg = 
-      msg.message?.imageMessage || 
-      msg.message?.extendedTextMessage?.contextInfo?.quotedMessage?.imageMessage;
 
-    const targetDownloadMsg: WAMessage | null = msg.message?.imageMessage
-      ? msg
-      : targetImageMsg
-      ? {
-          key: {
-            remoteJid: jid,
-            id: msg.message?.extendedTextMessage?.contextInfo?.stanzaId,
-            participant: msg.message?.extendedTextMessage?.contextInfo?.participant
-          },
-          message: { imageMessage: targetImageMsg }
-        }
-      : null;
-
+//-IMAGE BRUHHG OMO 
+   try {
+    const imageMsg = msg.message.imageMessage;
     const isPfpRequest = lowerPrompt.includes('group pfp') || lowerPrompt.includes('group icon') || lowerPrompt.includes('group photo');
 
-    // Handle Group Profile Picture updates
-    if (isGroup && targetImageMsg && targetDownloadMsg && isPfpRequest) {
+    // Handle Group PFP Update
+    if (isGroup && imageMsg && isPfpRequest) {
       const success = await updateGroupPfp(sock, jid, msg);
-      const replyText = success 
-        ? 'Group profile picture updated successfully.' 
-        : 'Failed to update group PFP. Make sure I am a group admin and the image is valid.';
-      
+      const replyText = success ? 'Group profile picture updated successfully.' : 'Failed to update profile picture. Ensure I have admin permissions.';
       if (placeholderMsg && placeholderMsg.key) {
         await sock.sendMessage(jid, { text: replyText, edit: placeholderMsg.key });
       }
       return;
     }
 
-    // Prepare contents array for Gemini Vision
+    // Construct Gemini Prompt Payload (Supports Text & Vision)
     const contents: any[] = [];
 
-    if (targetImageMsg && targetDownloadMsg) {
-      console.log('Image detected. Downloading media buffer...');
-      const imageBuffer = await downloadMediaMessage(targetDownloadMsg, 'buffer', {});
+    if (imageMsg) {
+      const imageBuffer = await downloadMediaMessage(msg, 'buffer', {});
       contents.push({
         inlineData: {
-          mimeType: targetImageMsg.mimetype || 'image/jpeg',
+          mimeType: imageMsg.mimetype || 'image/jpeg',
           data: imageBuffer.toString('base64')
         }
       });
     }
 
-    // NEW (Fixed):
-const finalPrompt = promptText || (targetImageMsg ? 'Describe what is in this image in detail.' : 'Hello!');
+    const finalPrompt = promptText || (imageMsg ? 'Describe what is in this image.' : 'Hello!');
     contents.push(finalPrompt);
 
     const response = await ai.models.generateContent({
@@ -222,7 +202,7 @@ const finalPrompt = promptText || (targetImageMsg ? 'Describe what is in this im
       }
     });
 
-    const replyText = response.text || 'Process interrupted.';
+    const replyText = response.text || 'Process completed with no output.';
 
     if (placeholderMsg && placeholderMsg.key) {
       await sock.sendMessage(jid, {
@@ -239,4 +219,4 @@ const finalPrompt = promptText || (targetImageMsg ? 'Describe what is in this im
       });
     }
   }
-                               }
+}
