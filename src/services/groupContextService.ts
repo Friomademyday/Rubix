@@ -8,7 +8,9 @@ export interface GroupContextInfo {
   isSuperAdmin: boolean;
   groupSubject?: string;
   groupDescription?: string;
-  memberCount?: number;
+  totalMembers?: number;
+  adminCount?: number;
+  regularMemberCount?: number;
   creationTime?: string;
   ownerJid?: string;
   adminList?: string[];
@@ -46,9 +48,14 @@ export async function getChatContext(
     const isAdmin = participant?.admin === 'admin' || participant?.admin === 'superadmin';
     const isSuperAdmin = participant?.admin === 'superadmin';
 
-    const adminList = participants
-      .filter((p) => p.admin === 'admin' || p.admin === 'superadmin')
-      .map((p) => jidNormalizedUser(p.id));
+    const adminParticipants = participants.filter(
+      (p) => p.admin === 'admin' || p.admin === 'superadmin'
+    );
+
+    const adminList = adminParticipants.map((p) => jidNormalizedUser(p.id));
+    const adminCount = adminParticipants.length;
+    const totalMembers = participants.length;
+    const regularMemberCount = totalMembers - adminCount;
 
     const creationDate = metadata.creation
       ? new Date(metadata.creation * 1000).toISOString().split('T')[0]
@@ -62,7 +69,9 @@ export async function getChatContext(
       isSuperAdmin,
       groupSubject: metadata.subject,
       groupDescription: metadata.desc || 'No description',
-      memberCount: participants.length,
+      totalMembers,
+      adminCount,
+      regularMemberCount,
       creationTime: creationDate,
       ownerJid: metadata.owner ? jidNormalizedUser(metadata.owner) : 'Unknown',
       adminList
@@ -84,11 +93,18 @@ export function formatContextForAI(context: GroupContextInfo): string {
     return `[ENVIRONMENT: DIRECT CHAT (PM)]\nSender: ${context.senderName} (${context.senderJid})`;
   }
 
+  const formattedAdmins = context.adminList && context.adminList.length > 0
+    ? context.adminList.map((id) => `@${id.split('@')[0]}`).join(', ')
+    : 'None listed';
+
   return `[ENVIRONMENT: GROUP CHAT]
 Group Name: ${context.groupSubject}
-Total Members: ${context.memberCount}
+Total Members: ${context.totalMembers}
+Total Admins: ${context.adminCount}
+Regular Members: ${context.regularMemberCount}
+List of Admins: ${formattedAdmins}
 Created On: ${context.creationTime}
 Group Owner: ${context.ownerJid}
 Active Sender: ${context.senderName} (${context.senderJid})
 Is Sender Admin: ${context.isAdmin ? 'YES' : 'NO'}`;
-}
+                                                   }
