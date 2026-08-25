@@ -2,7 +2,6 @@ import { WASocket, WAMessage, isJidGroup, jidNormalizedUser, downloadMediaMessag
 import { GoogleGenAI } from '@google/genai';
 import { loadPersona } from '../utils/persona.js';
 import { getGroupState, setAntiLinkState } from '../config/groupState.js';
-import { recordMessage, getFormattedHistory } from '../services/historyService.js';
 import { getChatContext, formatContextForAI } from '../services/groupContextService.js';
 import {
   updateGroupSubject,
@@ -31,9 +30,6 @@ export async function handleGroupMessage(
 
   const jid = msg.key.remoteJid;
   if (!jid) return;
-
-  // 1. RECORD ALL MESSAGES FOR SHORT-TERM MEMORY
-  recordMessage(msg);
 
   const isGroup = isJidGroup(jid);
 
@@ -71,7 +67,7 @@ export async function handleGroupMessage(
   const promptText = text.replace(/@\d+/g, '').replace(/rubix/gi, '').trim();
   const lowerPrompt = promptText.toLowerCase();
 
-  // 2. FETCH GROUP & USER CONTEXT
+  // FETCH GROUP & USER CONTEXT
   const contextData = await getChatContext(sock, msg);
 
   // --- DIRECT ADMIN ACTIONS (Execution guarded by Admin Verification) ---
@@ -264,7 +260,7 @@ export async function handleGroupMessage(
     }
   }
 
-  // --- AI PROCESSING (Injecting Consciousness, Memory & Environment) ---
+  // --- AI PROCESSING (Single Message Body + Quoted Context) ---
   let placeholderMsg;
   try {
     placeholderMsg = await sock.sendMessage(
@@ -291,21 +287,32 @@ export async function handleGroupMessage(
       });
     }
 
-    // Build context blocks for memory and environment awareness
+    // Read highlighted/quoted message if present
+    let quotedMessageText = '';
+    if (contextInfo?.quotedMessage) {
+      quotedMessageText =
+        contextInfo.quotedMessage.conversation ||
+        contextInfo.quotedMessage.extendedTextMessage?.text ||
+        contextInfo.quotedMessage.imageMessage?.caption ||
+        contextInfo.quotedMessage.videoMessage?.caption ||
+        '';
+    }
+
     const environmentBlock = formatContextForAI(contextData);
-    const chatHistoryBlock = getFormattedHistory(jid);
 
     const fullSystemInstruction = `${personaText}
 
 === ENVIRONMENT DATA ===
 ${environmentBlock}
 
-=== RECENT CHAT LOG (SHORT-TERM MEMORY) ===
-${chatHistoryBlock}
+Answer the active user using your persona while maintaining awareness of the chat environment context.`;
 
-Answer the active user using your persona while maintaining full awareness of the chat environment and recent history logs.`;
+    let finalPrompt = promptText || (imageMsg ? 'Describe what is in this image.' : 'Hello!');
 
-    const finalPrompt = promptText || (imageMsg ? 'Describe what is in this image.' : 'Hello!');
+    if (quotedMessageText) {
+      finalPrompt = `[HIGHLIGHTED/QUOTED MESSAGE BEING REPLIED TO]: "${quotedMessageText}"\n\n[USER QUESTION/COMMAND]: ${finalPrompt}`;
+    }
+
     contents.push(finalPrompt);
 
     const response = await ai.models.generateContent({
@@ -335,4 +342,4 @@ Answer the active user using your persona while maintaining full awareness of th
       });
     }
   }
-    }
+                          }
