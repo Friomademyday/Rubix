@@ -127,8 +127,9 @@ export async function demoteUsers(sock: WASocket, jid: string, targets: string[]
 export async function handleJoinRequests(sock: WASocket, jid: string, action: 'approve' | 'reject'): Promise<string> {
   try {
     const pendingList = await sock.groupRequestParticipantsList(jid);
+    
     if (!pendingList || pendingList.length === 0) {
-      return 'No pending join requests found.';
+      return 'No pending join requests found (or queue is not synced).';
     }
 
     const userJids = pendingList.map((p) => p.jid);
@@ -138,4 +139,4 @@ export async function handleJoinRequests(sock: WASocket, jid: string, action: 'a
     console.error(`Failed to ${action} join requests:`, err);
     return `Failed to ${action} join requests. Ensure I am an admin with membership approval rights.`;
   }
-}
+  }
