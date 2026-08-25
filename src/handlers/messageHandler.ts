@@ -313,7 +313,8 @@ Answer the active user using your persona while maintaining full awareness of th
       contents,
       config: {
         systemInstruction: fullSystemInstruction,
-        temperature: 0.7
+        temperature: 0.7,
+        maxOutputTokens: 300
       }
     });
 
