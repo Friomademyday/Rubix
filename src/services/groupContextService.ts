@@ -28,7 +28,10 @@ export async function getChatContext(
 
   const rawSender = msg.key.participant || msg.key.remoteJid || '';
   const senderJid = jidNormalizedUser(rawSender);
-  const senderName = msg.pushName || senderJid.split('@')[0] || 'User';
+  
+  const rawPushName = msg.pushName;
+  const phoneNumber = senderJid.split('@')[0];
+  const senderName = rawPushName && rawPushName.trim() !== '' ? rawPushName : `+${phoneNumber}`;
 
   if (!isGroup) {
     return {
@@ -103,7 +106,7 @@ export async function getChatContext(
 
 export function formatContextForAI(context: GroupContextInfo): string {
   if (!context.isGroup) {
-    return `[ENVIRONMENT: DIRECT CHAT (PM)]\nSender: ${context.senderName} (${context.senderJid})`;
+    return `[ENVIRONMENT: DIRECT CHAT (PM)]\nActive User Name: ${context.senderName}\nSender ID: ${context.senderJid}`;
   }
 
   const formattedAdmins = context.adminList && context.adminList.length > 0
@@ -118,6 +121,7 @@ Regular Members: ${context.regularMemberCount}
 List of Admins: ${formattedAdmins}
 Created On: ${context.creationTime}
 Group Owner: ${context.ownerJid}
-Active Sender: ${context.senderName} (${context.senderJid})
-Is Sender Admin: ${context.isAdmin ? 'YES' : 'NO'}`;
-}
+Active User Name: ${context.senderName}
+Active Sender ID: ${context.senderJid}
+Is Active User Admin: ${context.isAdmin ? 'YES' : 'NO'}`;
+      }
