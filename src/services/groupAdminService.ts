@@ -140,3 +140,95 @@ export async function handleJoinRequests(sock: WASocket, jid: string, action: 'a
     return `Failed to ${action} join requests. Ensure I am an admin with membership approval rights.`;
   }
   }
+
+// --- NEW ADMIN CAPABILITIES ---
+
+export async function createGroupPoll(
+  sock: WASocket,
+  jid: string,
+  title: string,
+  options: string[],
+  selectableCount: number = 1
+): Promise<boolean> {
+  try {
+    await sock.sendMessage(jid, {
+      poll: {
+        name: title,
+        values: options,
+        selectableCount
+      }
+    });
+    return true;
+  } catch (err) {
+    console.error('Failed to create poll:', err);
+    return false;
+  }
+}
+
+export async function setDisappearingMessages(
+  sock: WASocket,
+  jid: string,
+  ephemeralExpiration: number // Seconds: 0 (Off), 86400 (24h), 604800 (7d), 7776000 (90d)
+): Promise<boolean> {
+  try {
+    await sock.sendMessage(jid, {
+      disappearingMessagesInChat: ephemeralExpiration
+    });
+    return true;
+  } catch (err) {
+    console.error('Failed to set disappearing messages:', err);
+    return false;
+  }
+}
+
+export async function setGroupEditSetting(
+  sock: WASocket,
+  jid: string,
+  restrictToAdmins: boolean
+): Promise<boolean> {
+  try {
+    // 'locked' = only admins can edit group info; 'unlocked' = all members can edit
+    const setting = restrictToAdmins ? 'locked' : 'unlocked';
+    await sock.groupSettingUpdate(jid, setting);
+    return true;
+  } catch (err) {
+    console.error('Failed to update group edit settings:', err);
+    return false;
+  }
+}
+
+export async function removeGroupUsers(
+  sock: WASocket,
+  jid: string,
+  targets: string[]
+): Promise<boolean> {
+  try {
+    await sock.groupParticipantsUpdate(jid, targets, 'remove');
+    return true;
+  } catch (err) {
+    console.error('Failed to remove users:', err);
+    return false;
+  }
+}
+
+export async function getMembersByCountryCode(
+  sock: WASocket,
+  jid: string,
+  countryPrefix: string
+): Promise<string[]> {
+  try {
+    const metadata = await sock.groupMetadata(jid);
+    const cleanPrefix = countryPrefix.replace('+', '').trim();
+    
+    // Filter participants whose phone numbers start with the clean country code
+    const matched = metadata.participants.filter((p) => {
+      const numberPart = p.id.split('@')[0];
+      return numberPart.startsWith(cleanPrefix);
+    });
+
+    return matched.map((p) => p.id);
+  } catch (err) {
+    console.error('Failed to fetch members by country code:', err);
+    return [];
+  }
+}
