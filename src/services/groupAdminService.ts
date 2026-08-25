@@ -138,4 +138,4 @@ export async function handleJoinRequests(sock: WASocket, jid: string, action: 'a
     console.error(`Failed to ${action} join requests:`, err);
     return `Failed to ${action} join requests. Ensure I am an admin with membership approval rights.`;
   }
-    }
+}
