@@ -8,7 +8,7 @@ export interface SavedMessage {
 }
 
 const historyStore: Record<string, SavedMessage[]> = {};
-const MAX_HISTORY = 15;
+const MAX_HISTORY = 6;
 
 /**
  * Pushes incoming messages into the in-memory ring buffer for a given chat JID.
