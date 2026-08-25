@@ -16,6 +16,9 @@ export interface GroupContextInfo {
   adminList?: string[];
 }
 
+const metadataCache = new Map<string, { data: any; timestamp: number }>();
+const CACHE_TTL = 60000;
+
 export async function getChatContext(
   sock: WASocket,
   msg: WAMessage
@@ -38,21 +41,31 @@ export async function getChatContext(
   }
 
   try {
-    const metadata = await sock.groupMetadata(jid);
+    let metadata: any;
+    const now = Date.now();
+    const cached = metadataCache.get(jid);
+
+    if (cached && now - cached.timestamp < CACHE_TTL) {
+      metadata = cached.data;
+    } else {
+      metadata = await sock.groupMetadata(jid);
+      metadataCache.set(jid, { data: metadata, timestamp: now });
+    }
+
     const participants = metadata.participants || [];
 
     const participant = participants.find(
-      (p) => jidNormalizedUser(p.id) === senderJid
+      (p: any) => jidNormalizedUser(p.id) === senderJid
     );
 
     const isAdmin = participant?.admin === 'admin' || participant?.admin === 'superadmin';
     const isSuperAdmin = participant?.admin === 'superadmin';
 
     const adminParticipants = participants.filter(
-      (p) => p.admin === 'admin' || p.admin === 'superadmin'
+      (p: any) => p.admin === 'admin' || p.admin === 'superadmin'
     );
 
-    const adminList = adminParticipants.map((p) => jidNormalizedUser(p.id));
+    const adminList = adminParticipants.map((p: any) => jidNormalizedUser(p.id));
     const adminCount = adminParticipants.length;
     const totalMembers = participants.length;
     const regularMemberCount = totalMembers - adminCount;
@@ -107,4 +120,4 @@ Created On: ${context.creationTime}
 Group Owner: ${context.ownerJid}
 Active Sender: ${context.senderName} (${context.senderJid})
 Is Sender Admin: ${context.isAdmin ? 'YES' : 'NO'}`;
-                                                   }
+}
