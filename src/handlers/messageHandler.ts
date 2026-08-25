@@ -2,13 +2,21 @@ import { WASocket, WAMessage, isJidGroup, jidNormalizedUser, downloadMediaMessag
 import { GoogleGenAI } from '@google/genai';
 import { loadPersona } from '../utils/persona.js';
 import { getGroupState, setAntiLinkState } from '../config/groupState.js';
+import { recordMessage, getFormattedHistory } from '../services/historyService.js';
+import { getChatContext, formatContextForAI } from '../services/groupContextService.js';
 import {
   updateGroupSubject,
   updateGroupDescription,
   updateGroupPfp,
   deleteMessage,
   setGroupMute,
-  revokeGroupLink
+  revokeGroupLink,
+  getGroupInviteLink,
+  executeTagAll,
+  executeHideTag,
+  promoteUsers,
+  demoteUsers,
+  handleJoinRequests
 } from '../services/groupAdminService.js';
 
 const personaText = loadPersona();
@@ -24,14 +32,11 @@ export async function handleGroupMessage(
   const jid = msg.key.remoteJid;
   if (!jid) return;
 
+  // 1. RECORD ALL MESSAGES FOR SHORT-TERM MEMORY
+  recordMessage(msg);
+
   const isGroup = isJidGroup(jid);
 
-  // Debug log: print every raw message received
-  console.log('--- Incoming Message Detected ---');
-  console.log('From JID:', jid);
-  console.log('Is Group:', isGroup);
-
-  // Extract text content from common message types
   const text =
     msg.message.conversation ||
     msg.message.extendedTextMessage?.text ||
@@ -39,26 +44,20 @@ export async function handleGroupMessage(
     msg.message.videoMessage?.caption ||
     '';
 
-  console.log('Message Text:', text);
-
-  // --- PASSIVE ANTI-LINK CHECK (Runs before tag verification) ---
+  // --- PASSIVE ANTI-LINK CHECK ---
   if (isGroup) {
     const groupState = getGroupState(jid);
     if (groupState.antiLink === 1 && WHATSAPP_LINK_REGEX.test(text)) {
-      console.log(`[Anti-Link Active] WhatsApp link detected in ${jid}. Deleting...`);
       await deleteMessage(sock, jid, msg);
       return;
     }
   }
 
-  // Normalize bot JID format
+  // Target matching checks
   const rawBotId = sock.user?.id || '';
   const botJid = jidNormalizedUser(rawBotId);
-  console.log('Bot JID (Normalized):', botJid);
-
   const contextInfo = msg.message.extendedTextMessage?.contextInfo;
   
-  // Normalize mentioned JIDs to prevent matching failures
   const mentionedJids = (contextInfo?.mentionedJid || []).map((id) => jidNormalizedUser(id));
   const quotedParticipant = contextInfo?.participant ? jidNormalizedUser(contextInfo.participant) : '';
 
@@ -66,107 +65,206 @@ export async function handleGroupMessage(
   const isQuoted = botJid ? quotedParticipant === botJid : false;
   const hasNameTag = text.toLowerCase().includes('rubix');
 
-  console.log(`Check Results -> Mentioned: ${isMentioned}, Quoted: ${isQuoted}, Has Name: ${hasNameTag}`);
-
-  // Skip if not tagged, quoted, or named
-  if (!isMentioned && !isQuoted && !hasNameTag) {
-    console.log('Result: Message ignored (Not tagged/mentioned).');
-    return;
-  }
-
-  console.log('Result: Trigger accepted! Processing response...');
+  // Ignore if not directed at Rubix
+  if (!isMentioned && !isQuoted && !hasNameTag) return;
 
   const promptText = text.replace(/@\d+/g, '').replace(/rubix/gi, '').trim();
   const lowerPrompt = promptText.toLowerCase();
 
-  // --- DIRECT ADMIN ACTIONS (Execution without invoking AI model) ---
+  // 2. FETCH GROUP & USER CONTEXT
+  const contextData = await getChatContext(sock, msg);
+
+  // --- DIRECT ADMIN ACTIONS (Execution guarded by Admin Verification) ---
   if (isGroup) {
     const groupState = getGroupState(jid);
 
-    // 1. Anti-Link Toggle
-    if (lowerPrompt.includes('activate antilink') || lowerPrompt.includes('enable antilink') || lowerPrompt.includes('turn on antilink')) {
-      if (groupState.antiLink === 1) {
-        await sock.sendMessage(jid, { text: 'Anti-link is already enabled.' }, { quoted: msg });
-      } else {
-        setAntiLinkState(jid, 1);
-        await sock.sendMessage(jid, { text: 'Anti-link protection enabled [1]. Unauthorized links will be auto-deleted.' }, { quoted: msg });
+    // Guard helper for direct admin commands
+    const checkAdmin = async (): Promise<boolean> => {
+      if (!contextData.isAdmin) {
+        await sock.sendMessage(
+          jid,
+          { text: `Access denied, ${contextData.senderName}. This command requires group admin privileges.` },
+          { quoted: msg }
+        );
+        return false;
       }
+      return true;
+    };
+
+    // Anti-Link Controls
+    if (lowerPrompt.includes('activate antilink') || lowerPrompt.includes('enable antilink')) {
+      if (!(await checkAdmin())) return;
+      setAntiLinkState(jid, 1);
+      await sock.sendMessage(jid, { text: 'Anti-link protection enabled [1].' }, { quoted: msg });
       return;
     }
 
-    if (lowerPrompt.includes('deactivate antilink') || lowerPrompt.includes('disable antilink') || lowerPrompt.includes('turn off antilink')) {
-      if (groupState.antiLink === 0) {
-        await sock.sendMessage(jid, { text: 'Anti-link is already disabled.' }, { quoted: msg });
-      } else {
-        setAntiLinkState(jid, 0);
-        await sock.sendMessage(jid, { text: 'Anti-link protection disabled [0].' }, { quoted: msg });
-      }
+    if (lowerPrompt.includes('deactivate antilink') || lowerPrompt.includes('disable antilink')) {
+      if (!(await checkAdmin())) return;
+      setAntiLinkState(jid, 0);
+      await sock.sendMessage(jid, { text: 'Anti-link protection disabled [0].' }, { quoted: msg });
       return;
     }
 
-    // 2. Mute / Unmute Group
-    if (lowerPrompt.includes('mute group') || lowerPrompt.includes('close group') || lowerPrompt.includes('admin chat only')) {
+    // Mute / Unmute
+    if (lowerPrompt.includes('mute group') || lowerPrompt.includes('close group')) {
+      if (!(await checkAdmin())) return;
       const success = await setGroupMute(sock, jid, true);
-      const reply = success ? 'Group muted. Only admins can send messages now.' : 'Failed to mute group. Ensure I am a group admin.';
-      await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'Group muted.' : 'Failed to mute. Verify my admin permissions.' },
+        { quoted: msg }
+      );
       return;
     }
 
-    if (lowerPrompt.includes('unmute group') || lowerPrompt.includes('open group') || lowerPrompt.includes('everyone can chat')) {
+    if (lowerPrompt.includes('unmute group') || lowerPrompt.includes('open group')) {
+      if (!(await checkAdmin())) return;
       const success = await setGroupMute(sock, jid, false);
-      const reply = success ? 'Group unmuted. All participants can send messages now.' : 'Failed to unmute group. Ensure I am a group admin.';
-      await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'Group unmuted.' : 'Failed to unmute. Verify my admin permissions.' },
+        { quoted: msg }
+      );
       return;
     }
 
-    // 3. Reset Group Invite Link
-    if (lowerPrompt.includes('reset link') || lowerPrompt.includes('revoke link') || lowerPrompt.includes('reset group link')) {
+    // TagAll & HideTag
+    if (lowerPrompt.startsWith('tagall') || lowerPrompt.startsWith('everyone')) {
+      if (!(await checkAdmin())) return;
+      const announcement = promptText.replace(/^(tagall|everyone)\s*/i, '');
+      await executeTagAll(sock, jid, announcement);
+      return;
+    }
+
+    if (lowerPrompt.startsWith('hidetag')) {
+      if (!(await checkAdmin())) return;
+      const announcement = promptText.replace(/^hidetag\s*/i, '') || 'Attention everyone!';
+      await executeHideTag(sock, jid, announcement);
+      return;
+    }
+
+    // Invite Links
+    if (lowerPrompt.includes('get link') || lowerPrompt.includes('group link')) {
+      const link = await getGroupInviteLink(sock, jid);
+      await sock.sendMessage(
+        jid,
+        { text: link ? `Group Invite Link:\n${link}` : 'Failed to fetch link. Am I an admin?' },
+        { quoted: msg }
+      );
+      return;
+    }
+
+    if (lowerPrompt.includes('reset link') || lowerPrompt.includes('revoke link')) {
+      if (!(await checkAdmin())) return;
       const newLink = await revokeGroupLink(sock, jid);
-      const reply = newLink ? `Group link has been reset. New link:\n${newLink}` : 'Failed to reset group link. Ensure I am an admin.';
-      await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+      await sock.sendMessage(
+        jid,
+        { text: newLink ? `Link reset. New link:\n${newLink}` : 'Failed to reset link.' },
+        { quoted: msg }
+      );
       return;
     }
 
-    // 4. Change Group Name
+    // Pending Member Approvals
+    if (lowerPrompt.includes('accept all requests') || lowerPrompt.includes('approve all requests')) {
+      if (!(await checkAdmin())) return;
+      const result = await handleJoinRequests(sock, jid, 'approve');
+      await sock.sendMessage(jid, { text: result }, { quoted: msg });
+      return;
+    }
+
+    if (lowerPrompt.includes('decline all requests') || lowerPrompt.includes('reject all requests')) {
+      if (!(await checkAdmin())) return;
+      const result = await handleJoinRequests(sock, jid, 'reject');
+      await sock.sendMessage(jid, { text: result }, { quoted: msg });
+      return;
+    }
+
+    // Promote / Demote
+    const targetJids = mentionedJids.filter((id) => id !== botJid);
+    if (quotedParticipant && quotedParticipant !== botJid) {
+      targetJids.push(quotedParticipant);
+    }
+
+    if (lowerPrompt.includes('promote')) {
+      if (!(await checkAdmin())) return;
+      if (targetJids.length === 0) {
+        await sock.sendMessage(jid, { text: 'Mention or quote a user to promote.' }, { quoted: msg });
+        return;
+      }
+      const success = await promoteUsers(sock, jid, targetJids);
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'User(s) promoted to admin.' : 'Failed to promote.' },
+        { quoted: msg }
+      );
+      return;
+    }
+
+    if (lowerPrompt.includes('demote')) {
+      if (!(await checkAdmin())) return;
+      if (targetJids.length === 0) {
+        await sock.sendMessage(jid, { text: 'Mention or quote an admin to demote.' }, { quoted: msg });
+        return;
+      }
+      const success = await demoteUsers(sock, jid, targetJids);
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'User(s) demoted.' : 'Failed to demote.' },
+        { quoted: msg }
+      );
+      return;
+    }
+
+    // Group Subject / Description / PFP
     const nameMatch = promptText.match(/(?:change|set|rename)\s+(?:the\s+)?group\s+name\s+(?:to\s+)?(.+)/i);
     if (nameMatch && nameMatch[1]) {
+      if (!(await checkAdmin())) return;
       const newName = nameMatch[1].trim();
       const success = await updateGroupSubject(sock, jid, newName);
-      const reply = success ? `Group name updated to: "${newName}"` : 'Failed to update group name. Ensure I am an admin.';
-      await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+      await sock.sendMessage(
+        jid,
+        { text: success ? `Group name updated to: "${newName}"` : 'Failed to update group name.' },
+        { quoted: msg }
+      );
       return;
     }
 
-    // 5. Change Group Description
     const descMatch = promptText.match(/(?:change|set)\s+(?:the\s+)?group\s+description\s+to\s+(.+)/i);
     if (descMatch && descMatch[1]) {
+      if (!(await checkAdmin())) return;
       const newDesc = descMatch[1].trim();
       const success = await updateGroupDescription(sock, jid, newDesc);
-      const reply = success ? 'Group description updated successfully.' : 'Failed to update group description. Ensure I am an admin.';
-      await sock.sendMessage(jid, { text: reply }, { quoted: msg });
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'Group description updated successfully.' : 'Failed to update description.' },
+        { quoted: msg }
+      );
       return;
     }
 
-    // 6. Change Group Profile Picture (Fixed & Extracted from AI block)
     const imageMsg = msg.message.imageMessage;
-    const isPfpRequest = 
-      lowerPrompt.includes('pfp') || 
-      lowerPrompt.includes('icon') || 
-      lowerPrompt.includes('photo') || 
-      lowerPrompt.includes('picture') || 
+    const isPfpRequest =
+      lowerPrompt.includes('pfp') ||
+      lowerPrompt.includes('icon') ||
+      lowerPrompt.includes('photo') ||
+      lowerPrompt.includes('picture') ||
       lowerPrompt.includes('avatar');
 
     if (imageMsg && isPfpRequest) {
+      if (!(await checkAdmin())) return;
       const success = await updateGroupPfp(sock, jid, msg);
-      const replyText = success 
-        ? 'Group profile picture updated successfully.' 
-        : 'Failed to update profile picture. Ensure I have admin permissions and the image is valid.';
-      await sock.sendMessage(jid, { text: replyText }, { quoted: msg });
-      return; // Stop execution before running Gemini
+      await sock.sendMessage(
+        jid,
+        { text: success ? 'Group profile picture updated successfully.' : 'Failed to update profile picture.' },
+        { quoted: msg }
+      );
+      return;
     }
   }
 
-  // --- AI PROCESSING (TEXT + MULTIMODAL VISION) ---
+  // --- AI PROCESSING (Injecting Consciousness, Memory & Environment) ---
   let placeholderMsg;
   try {
     placeholderMsg = await sock.sendMessage(
@@ -193,14 +291,28 @@ export async function handleGroupMessage(
       });
     }
 
+    // Build context blocks for memory and environment awareness
+    const environmentBlock = formatContextForAI(contextData);
+    const chatHistoryBlock = getFormattedHistory(jid);
+
+    const fullSystemInstruction = `${personaText}
+
+=== ENVIRONMENT DATA ===
+${environmentBlock}
+
+=== RECENT CHAT LOG (SHORT-TERM MEMORY) ===
+${chatHistoryBlock}
+
+Answer the active user using your persona while maintaining full awareness of the chat environment and recent history logs.`;
+
     const finalPrompt = promptText || (imageMsg ? 'Describe what is in this image.' : 'Hello!');
     contents.push(finalPrompt);
 
     const response = await ai.models.generateContent({
       model: 'gemini-3.5-flash-lite',
-      contents: contents,
+      contents,
       config: {
-        systemInstruction: personaText,
+        systemInstruction: fullSystemInstruction,
         temperature: 0.7
       }
     });
@@ -222,4 +334,4 @@ export async function handleGroupMessage(
       });
     }
   }
-}
+    }
